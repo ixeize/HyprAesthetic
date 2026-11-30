@@ -26,7 +26,7 @@ Usage: ha-theme <command>
 
   list                         List installed themes
   current                      Show the active theme
-  switch <theme> [--dry-run] [--restart]
+  switch <theme> [--dry-run] [--restart] [--integration|--managed]
   switch-<component> <theme> [--dry-run] [--restart]
   undo                         Restore the last full apply
   export-theme <name>          Copy the current look into your theme folder
@@ -131,14 +131,26 @@ def cmd_switch(rest: list[str]) -> int:
     theme = rest[0]
     dry = "--dry-run" in rest
     restart = "--restart" in rest
-    if not dry:
+    mode = _desktop_mode(rest)
+    if not dry and mode == "managed":
         prefs = prepare_preset_switch(Prefs.load())
         prefs.save()
     try:
-        result = ApplyEngine(live=not dry).apply(theme, dry_run=dry, restart=restart)
+        result = ApplyEngine(live=not dry).apply(
+            theme,
+            dry_run=dry,
+            restart=restart,
+            mode=mode,
+        )
     except KeyError:
         print(f"error: theme not found: {theme}", file=sys.stderr)
         return 1
+    plan = getattr(result, "plan", None)
+    if plan is not None:
+        _print_plan(plan)
+        if not dry:
+            print("No desktop changes applied; integration adapters are not enabled yet.")
+        return 0
     if dry:
         print("DRY RUN - would switch:")
         for item in result.applied:
@@ -151,6 +163,26 @@ def cmd_switch(rest: list[str]) -> int:
         return 1
     print(f"Theme switch complete: {result.theme}")
     return 0
+
+
+def _desktop_mode(args: list[str]) -> str:
+    if "--managed" in args:
+        return "managed"
+    if "--integration" in args:
+        return "integration"
+    return str(Prefs.load().get("desktop_mode") or "integration")
+
+
+def _print_plan(plan) -> None:
+    print("INTEGRATION PLAN - no desktop files will be changed:")
+    for item in plan.preserved:
+        print(f"  PRESERVE {item.component}: {item.target}")
+    for app in plan.external_apps:
+        print(f"  EXTERNAL {app}")
+    if not plan.writes:
+        print("  WRITE none")
+    if not plan.restarts:
+        print("  RESTART none")
 
 
 def cmd_export_theme(rest: list[str]) -> int:
@@ -183,16 +215,24 @@ def cmd_switch_one(component: str, rest: list[str]) -> int:
     theme = rest[0] if rest and not rest[0].startswith("-") else _current_or_die()
     dry = "--dry-run" in rest
     restart = "--restart" in rest
+    mode = _desktop_mode(rest)
     try:
         result = ApplyEngine(live=not dry).apply(
             theme,
             dry_run=dry,
             restart=restart,
             components=[component],
+            mode=mode,
         )
     except KeyError:
         print(f"error: theme not found: {theme}", file=sys.stderr)
         return 1
+    plan = getattr(result, "plan", None)
+    if plan is not None:
+        _print_plan(plan)
+        if not dry:
+            print("No desktop changes applied; integration adapters are not enabled yet.")
+        return 0
     if dry:
         print("DRY RUN - would switch:")
         print(f"  - {component}")

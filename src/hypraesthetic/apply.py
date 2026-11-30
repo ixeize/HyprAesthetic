@@ -27,6 +27,7 @@ from hypraesthetic.prefs import Prefs
 from hypraesthetic.render import VAR_RE, render_file, render_string
 from hypraesthetic.theme import ThemePackage
 from hypraesthetic.rofi_style import deploy_rofi_theme
+from hypraesthetic.integration import ApplyPlan, integration_plan
 from hypraesthetic.hyprwave_cfg import (
     hyprwave_color_variables,
     hyprwave_themes_dir,
@@ -67,6 +68,8 @@ class ApplyResult:
     skipped: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     dry_run: bool = False
+    mode: str = "managed"
+    plan: ApplyPlan | None = None
 
 
 def prepare_dest(dest: Path | str) -> Path:
@@ -139,6 +142,27 @@ class ApplyEngine:
     def templates(self) -> Path:
         return templates_dir(self.repo_root)
 
+    def plan(
+        self,
+        name: str,
+        *,
+        mode: str = "integration",
+        components: list[str] | None = None,
+    ) -> ApplyPlan:
+        if mode != "integration":
+            raise ValueError(f"unsupported plan mode: {mode}")
+        pkg = self.catalog.get(name)
+        wanted = (
+            [cid for cid, enabled in pkg.components.items() if enabled]
+            if components is None
+            else list(components)
+        )
+        return integration_plan(
+            name,
+            wanted,
+            include_wallpaper=components is None or "wallpaper" in wanted,
+        )
+
     def apply(
         self,
         name: str,
@@ -146,14 +170,21 @@ class ApplyEngine:
         restart: bool = False,
         components: list[str] | None = None,
         snapshot: bool = True,
+        mode: str = "managed",
     ) -> ApplyResult:
         pkg = self.catalog.get(name)
-        result = ApplyResult(theme=name, dry_run=dry_run)
+        result = ApplyResult(theme=name, dry_run=dry_run, mode=mode)
         self._errors = []
         if components is None:
             wanted = [cid for cid, enabled in pkg.components.items() if enabled]
         else:
             wanted = list(components)
+        if mode == "integration":
+            result.plan = self.plan(name, mode=mode, components=components)
+            result.skipped = wanted
+            return result
+        if mode != "managed":
+            raise ValueError(f"unknown desktop mode: {mode}")
         if dry_run:
             result.applied = wanted
             return result
@@ -427,8 +458,11 @@ class ApplyEngine:
             'local mainMod = "SUPER"',
             f'hl.bind(mainMod .. " + " .. "T", hl.dsp.exec_cmd("{terminal}"))',
             f'hl.bind(mainMod .. " + " .. "E", hl.dsp.exec_cmd("{file_manager}"))',
-            f'hl.bind(mainMod .. " + " .. "B", hl.dsp.exec_cmd("{browser}"))',
         ]
+        if prefs.get("browser_management") != "external":
+            lines.append(
+                f'hl.bind(mainMod .. " + " .. "B", hl.dsp.exec_cmd("{browser}"))'
+            )
         cursor = str(prefs.get("cursor_theme") or "").strip()
         if cursor:
             escaped = cursor.replace("\\", "\\\\").replace('"', '\\"')

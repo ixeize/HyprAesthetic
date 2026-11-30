@@ -187,6 +187,7 @@ class ApplyEngineTests(unittest.TestCase):
         prefs.set("file_manager", "thunar")
         prefs.set("terminal", "foot")
         prefs.set("browser", "zen-browser")
+        prefs.set("browser_management", "managed")
         prefs.save()
         self.engine.apply("sample")
         apps = (self.home / ".config" / "hypr" / "hypraesthetic-apps.lua").read_text(
@@ -196,6 +197,24 @@ class ApplyEngineTests(unittest.TestCase):
         self.assertIn("foot", apps)
         self.assertIn('hl.bind(mainMod .. " + " .. "B", hl.dsp.exec_cmd("zen-browser"))', apps)
         self.assertNotIn("F11", apps)
+
+    def test_external_browser_management_does_not_generate_browser_binding(self) -> None:
+        prefs = Prefs.load()
+        prefs.set("file_manager", "dolphin")
+        prefs.set("terminal", "kitty")
+        prefs.set("browser", "zen-browser")
+        prefs.set("browser_management", "external")
+        prefs.save()
+
+        self.engine.apply("sample")
+
+        apps = (self.home / ".config" / "hypr" / "hypraesthetic-apps.lua").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("dolphin", apps)
+        self.assertIn("kitty", apps)
+        self.assertNotIn("zen-browser", apps)
+        self.assertNotIn('" + "B"', apps)
 
     def test_default_keybinds_leave_super_b_to_apps_overlay(self) -> None:
         keybinds = (

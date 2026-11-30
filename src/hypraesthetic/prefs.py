@@ -15,6 +15,8 @@ except ImportError:  # pragma: no cover
 
 AUTOMATIC_SELECTION: dict[str, Any] = {
     "mode": "automatic",
+    "desktop_mode": "integration",
+    "browser_management": "external",
     "bar": "waybar",
     "bar_style": "default",
     "bar_position": "top",

@@ -97,6 +97,45 @@ source = "https://github.com/example/from-refresh.git"
         self.assertIn("theme not found", (out + err).lower())
         self.assertNotIn("KeyError", out + err)
 
+    def test_switch_dry_run_defaults_to_detailed_integration_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = tmp
+            try:
+                code, out, err = self._run3(["switch", "sky", "--dry-run"])
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("INTEGRATION PLAN", out)
+        self.assertIn(str(Path(tmp) / ".config" / "hypr"), out)
+        self.assertIn(str(Path(tmp) / ".config" / "waybar"), out)
+        self.assertIn(str(Path(tmp) / ".config" / "wofi"), out)
+        self.assertIn("EXTERNAL browser", out)
+        self.assertIn("RESTART none", out)
+
+    def test_switch_defaults_to_safe_plan_without_writing_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = tmp
+            try:
+                code, out, err = self._run3(["switch", "sky"])
+                config_exists = (Path(tmp) / ".config").exists()
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertFalse(config_exists)
+        self.assertIn("No desktop changes applied", out)
+
     def test_switch_waybar_dry_run_does_not_apply(self) -> None:
         with patch("hypraesthetic.cli.ApplyEngine") as eng:
             inst = eng.return_value
