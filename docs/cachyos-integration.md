@@ -37,6 +37,16 @@ Integration mode preserves:
 
 The browser is marked `external`; HyprAesthetic does not generate or change a browser binding in this mode.
 
+## Test isolation
+
+Run project checks only through:
+
+```bash
+./scripts/ci/run-checks.sh
+```
+
+The check runner automatically enters `scripts/test-sandbox.sh`, which replaces `HOME` and all XDG state directories, removes live desktop session variables, and intercepts process-control, compositor, package-manager, bar, notification, and wallpaper commands. GTK tests use Xvfb when available or a sandboxed Broadway display otherwise.
+
 ## Legacy managed mode
 
 `--managed` exposes the original full-dotfile apply behavior for development and compatibility testing. It can replace Hyprland, Waybar, Kitty, GTK, Dunst, Rofi, and other configuration. Do not use it on an existing desktop without a reviewed plan and backup.

@@ -2,6 +2,24 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+
+if [[ "${HYPRAESTHETIC_SANDBOXED:-}" != "1" ]]; then
+    exec "$ROOT/scripts/test-sandbox.sh" "$0" "$@"
+fi
+
+if [[ "${1:-}" == "--sandbox-check-only" ]]; then
+    python3 - <<'PY'
+import os
+from pathlib import Path
+
+root = Path(os.environ["HYPRAESTHETIC_SANDBOX_ROOT"])
+for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
+    assert Path(os.environ[key]).is_relative_to(root), (key, os.environ[key], root)
+print("CI_SANDBOX_OK")
+PY
+    exit 0
+fi
+
 cd "$ROOT"
 export HYPRAESTHETIC_ROOT="$ROOT"
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
@@ -35,8 +53,23 @@ echo "=== Unit tests ==="
 if command -v xvfb-run >/dev/null 2>&1; then
     GDK_BACKEND=x11 GSK_RENDERER=cairo \
         xvfb-run -a python3 -m unittest discover -s tests -v
-else
+elif command -v gtk4-broadwayd >/dev/null 2>&1; then
+    export BROADWAY_DISPLAY=:99
+    export GDK_BACKEND=broadway
+    gtk4-broadwayd "$BROADWAY_DISPLAY" >"$HYPRAESTHETIC_SANDBOX_ROOT/broadway.log" 2>&1 &
+    broadway_pid=$!
+    cleanup_broadway() {
+        kill "$broadway_pid" 2>/dev/null || true
+        wait "$broadway_pid" 2>/dev/null || true
+    }
+    trap cleanup_broadway EXIT
+    sleep 1
     python3 -m unittest discover -s tests -v
+    cleanup_broadway
+    trap - EXIT
+else
+    echo "No virtual GTK display available (xvfb-run or gtk4-broadwayd)" >&2
+    exit 1
 fi
 
 echo "=== Theme validation ==="
