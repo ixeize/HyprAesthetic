@@ -12,6 +12,7 @@ from hypraesthetic.apply import ApplyEngine
 from hypraesthetic.catalog import ThemeCatalog
 from hypraesthetic.doctor import Doctor
 from hypraesthetic.export_theme import export_theme
+from hypraesthetic.hypr_integration import render_appearance_overlay, stage_appearance_overlay
 from hypraesthetic.install_theme import ThemeInstaller
 
 from hypraesthetic.paths import current_theme_file, repo_root
@@ -26,6 +27,8 @@ Usage: ha-theme <command>
 
   list                         List installed themes
   current                      Show the active theme
+  integration-preview <theme>  Print the safe Hyprland appearance overlay
+  integration-stage <theme>    Stage it inside scripts/test-sandbox.sh only
   switch <theme> [--dry-run] [--restart] [--integration|--managed]
   switch-<component> <theme> [--dry-run] [--restart]
   undo                         Restore the last full apply
@@ -62,6 +65,10 @@ def dispatch(cmd: str, rest: list[str]) -> int:
         return cmd_list()
     if cmd == "current":
         return cmd_current()
+    if cmd == "integration-preview":
+        return cmd_integration_preview(rest)
+    if cmd == "integration-stage":
+        return cmd_integration_stage(rest)
     if cmd == "switch":
         return cmd_switch(rest)
     if cmd == "undo":
@@ -124,6 +131,25 @@ def cmd_current() -> int:
     return 0
 
 
+def cmd_integration_preview(rest: list[str]) -> int:
+    if not rest:
+        print("Usage: ha-theme integration-preview <theme>", file=sys.stderr)
+        return 2
+    pkg = ThemeCatalog().get(rest[0])
+    print(render_appearance_overlay(pkg), end="")
+    return 0
+
+
+def cmd_integration_stage(rest: list[str]) -> int:
+    if not rest:
+        print("Usage: ha-theme integration-stage <theme>", file=sys.stderr)
+        return 2
+    pkg = ThemeCatalog().get(rest[0])
+    path = stage_appearance_overlay(pkg)
+    print(f"Staged Hyprland appearance overlay: {path}")
+    return 0
+
+
 def cmd_switch(rest: list[str]) -> int:
     if not rest:
         print("Usage: ha-theme switch <theme> [--dry-run] [--restart]", file=sys.stderr)
@@ -179,6 +205,8 @@ def _print_plan(plan) -> None:
         print(f"  PRESERVE {item.component}: {item.target}")
     for app in plan.external_apps:
         print(f"  EXTERNAL {app}")
+    for item in plan.proposed:
+        print(f"  PROPOSE {item.component}: {item.target}")
     if not plan.writes:
         print("  WRITE none")
     if not plan.restarts:

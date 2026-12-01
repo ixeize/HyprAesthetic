@@ -123,6 +123,10 @@ class IntegrationModeTests(unittest.TestCase):
         self.assertIn(str(self.home / ".local" / "bin" / "hypr-wallpaper-menu"), preserved)
         self.assertIn(str(self.home / ".local" / "bin" / "hypr-clipboard-menu"), preserved)
         self.assertEqual(plan.writes, [])
+        self.assertEqual(
+            [item.target for item in plan.proposed],
+            [self.home / ".config" / "hypr" / "hypraesthetic-appearance.lua"],
+        )
         self.assertEqual(plan.restarts, [])
         self.assertEqual(plan.external_apps, ["browser"])
 

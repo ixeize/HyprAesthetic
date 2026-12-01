@@ -46,6 +46,25 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("toji", out)
 
+    def test_integration_preview_prints_overlay_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = tmp
+            try:
+                code, out, err = self._run3(["integration-preview", "sky"])
+                files = [path for path in Path(tmp).rglob("*") if path.is_file()]
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("gaps_in = 12", out)
+        self.assertIn('active_border = "rgba(4f9cf9ff)"', out)
+        self.assertEqual(files, [])
+
     def test_validate_official_themes(self) -> None:
         code, out = self._run(["validate"])
         self.assertEqual(code, 0)
@@ -116,6 +135,11 @@ source = "https://github.com/example/from-refresh.git"
         self.assertIn(str(Path(tmp) / ".config" / "waybar"), out)
         self.assertIn(str(Path(tmp) / ".config" / "wofi"), out)
         self.assertIn("EXTERNAL browser", out)
+        self.assertIn(
+            f"PROPOSE hyprland: {Path(tmp) / '.config' / 'hypr' / 'hypraesthetic-appearance.lua'}",
+            out,
+        )
+        self.assertIn("WRITE none", out)
         self.assertIn("RESTART none", out)
 
     def test_switch_defaults_to_safe_plan_without_writing_state(self) -> None:

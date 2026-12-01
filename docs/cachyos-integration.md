@@ -8,14 +8,14 @@ This fork defaults to **integration mode**. Integration mode treats the current 
 ./ha-theme switch sky --dry-run
 ```
 
-The plan reports every protected path, external application, planned write, and process restart. During the safety milestone it intentionally reports:
+The plan reports every protected path, external application, proposed overlay, planned write, and process restart. It intentionally reports:
 
 ```text
 WRITE none
 RESTART none
 ```
 
-Running a switch without `--dry-run` is also a no-write operation until an integration adapter is implemented and tested:
+Running a switch without `--dry-run` is also a no-write operation until a live adapter is separately reviewed and enabled:
 
 ```bash
 ./ha-theme switch sky
@@ -46,6 +46,18 @@ Run project checks only through:
 ```
 
 The check runner automatically enters `scripts/test-sandbox.sh`, which replaces `HOME` and all XDG state directories, removes live desktop session variables, and intercepts process-control, compositor, package-manager, bar, notification, and wallpaper commands. GTK tests use Xvfb when available or a sandboxed Broadway display otherwise.
+
+## Hyprland appearance overlay
+
+Preview the generated Lua without writing a file:
+
+```bash
+./ha-theme integration-preview sky
+```
+
+The proposed module is `~/.config/hypr/hypraesthetic-appearance.lua`. It contains only gaps, border size, border colors, and rounding. It does not contain bindings, rules, startup commands, monitor settings, opacity, blur, animations, wallpaper behavior, or application commands.
+
+`integration-stage` exists for automated validation and refuses to write unless its target resolves inside `HYPRAESTHETIC_SANDBOX_ROOT`. Normal `switch` commands continue to report `WRITE none`; they do not install or load the module.
 
 ## Legacy managed mode
 

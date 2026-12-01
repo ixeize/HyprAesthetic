@@ -34,6 +34,10 @@ class ApplyPlan:
         return [item for item in self.entries if item.action == "preserve"]
 
     @property
+    def proposed(self) -> list[PlanItem]:
+        return [item for item in self.entries if item.action == "propose"]
+
+    @property
     def restarts(self) -> list[PlanItem]:
         return [item for item in self.entries if item.action == "restart"]
 
@@ -120,6 +124,15 @@ def integration_plan(
                     reason="externally owned by the existing desktop",
                 )
             )
+    if "hyprland" in components:
+        entries.append(
+            PlanItem(
+                component="hyprland",
+                action="propose",
+                target=root / ".config" / "hypr" / "hypraesthetic-appearance.lua",
+                reason="review-only appearance overlay; switch does not write it",
+            )
+        )
     return ApplyPlan(
         theme=theme,
         mode="integration",
