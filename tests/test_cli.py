@@ -133,6 +133,65 @@ class CliTests(unittest.TestCase):
         self.assertIn("hypraesthetic-style.css", out)
         self.assertEqual(files_after, originals)
 
+    def test_visible_bundle_stage_is_sandbox_only_and_executes_no_activation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            state = root / "state"
+            originals = {
+                config / "hypr" / "hyprland.lua": b'require("hyprland-gui")\n',
+                config / "waybar" / "style.css": b"window#waybar { color: #fff; }\n",
+                config / "wofi" / "style.css": b"window { background: #111; }\n",
+                config / "kitty" / "kitty.conf": b"include current-theme.conf\n",
+            }
+            for path, data in originals.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            command_log = Path(os.environ["HYPRAESTHETIC_SANDBOX_COMMAND_LOG"])
+            commands_before = command_log.read_bytes() if command_log.exists() else b""
+            with patch.dict(
+                os.environ,
+                {
+                    "HOME": str(root / "home"),
+                    "HYPRAESTHETIC_SANDBOXED": "1",
+                    "HYPRAESTHETIC_SANDBOX_ROOT": str(root),
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(state),
+                },
+                clear=False,
+            ):
+                code, out, err = self._run3(["integration-bundle-stage", "sky"])
+                manifests = list(state.rglob("manifest.json"))
+                commands_after = (
+                    command_log.read_bytes() if command_log.exists() else b""
+                )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Staged visible bundle:", out)
+        self.assertIn("no desktop commands executed", out)
+        self.assertEqual(len(manifests), 1)
+        self.assertEqual(commands_after, commands_before)
+
+    def test_visible_bundle_stage_outside_sandbox_fails_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ,
+            {
+                "HOME": tmp,
+                "HYPRAESTHETIC_SANDBOXED": "0",
+                "HYPRAESTHETIC_SANDBOX_ROOT": tmp,
+                "XDG_CONFIG_HOME": str(Path(tmp) / "config"),
+                "XDG_STATE_HOME": str(Path(tmp) / "state"),
+            },
+            clear=False,
+        ):
+            code, out, err = self._run3(["integration-bundle-stage", "sky"])
+
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("sandbox", err.lower())
+        self.assertNotIn("Traceback", err)
+
     def test_adapter_apply_requires_explicit_live_confirmation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

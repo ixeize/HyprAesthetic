@@ -63,7 +63,33 @@ This command prints exact unified diffs and performs no writes or process restar
 - A Kitty palette sidecar plus one removable include line, while preserving `current-theme.conf`
 - A SwayNotificationCenter stylesheet sidecar, while preserving notification behavior
 
-Wallpaper Engine/Hyprpaper, Zen Browser, Fish, GTK, KDE/Qt, keybindings, window rules, startup commands, and monitor configuration remain external and unchanged. Waybar, Wofi, and SwayNC would require separately reviewed activation commands in a later milestone; previewing does not launch, stop, reload, or restart them.
+Wallpaper Engine/Hyprpaper, Zen Browser, Fish, GTK, KDE/Qt, keybindings, window rules, startup commands, and monitor configuration remain external and unchanged. The preview now lists the exact future activation boundary for every styled surface, but does not launch, stop, reload, or restart anything.
+
+## Sandbox-only bundle transaction
+
+`integration-bundle-stage <theme>` is an internal test command and refuses to run outside `scripts/test-sandbox.sh`. Automated tests provide an isolated desktop fixture, stage all eight approved targets as one transaction, then call `restore_visible_bundle()` to verify exact rollback:
+
+1. `hypr/hyprland.lua`
+2. `hypr/hypraesthetic-appearance.lua`
+3. `waybar/hypraesthetic-style.css`
+4. `waybar/hypraesthetic-colors.css`
+5. `wofi/hypraesthetic-style.css`
+6. `kitty/kitty.conf`
+7. `kitty/hypraesthetic-colors.conf`
+8. `swaync/hypraesthetic-style.css`
+
+Backups live under the isolated `$XDG_STATE_HOME/hypraesthetic/bundle-backups/`. Each manifest records byte-exact originals, SHA-256 checksums, file modes, file-existence state, and a non-executing activation plan. Targets are allowlisted, all checksums are validated before the first restore write, mid-write failure restores the entire bundle, and a second identical stage creates no backup.
+
+The modeled activation plan is deliberately inert:
+
+- Hyprland: separately parse and run `hyprctl reload config-only`
+- Waybar: controlled restart with the existing config and generated wrapper stylesheet
+- Wofi: pass the wrapper stylesheet on the next launch; do not rewrite launcher scripts
+- Kitty: manual reload or new windows because remote control is not assumed
+- SwayNC: controlled restart with the generated stylesheet
+- Wallpaper: external and unchanged
+
+There is no live bundle apply or live bundle rollback command yet. Normal `switch` remains write-free, and the older Hyprland-only live adapter commands do not install this coordinated bundle.
 
 ## Hyprland appearance overlay
 

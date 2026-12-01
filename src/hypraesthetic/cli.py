@@ -20,7 +20,10 @@ from hypraesthetic.hypr_integration import (
     stage_appearance_overlay,
 )
 from hypraesthetic.install_theme import ThemeInstaller
-from hypraesthetic.visible_bundle import render_visible_bundle_preview
+from hypraesthetic.visible_bundle import (
+    render_visible_bundle_preview,
+    stage_visible_bundle,
+)
 
 from hypraesthetic.paths import current_theme_file, repo_root
 from hypraesthetic.prefs import Prefs
@@ -37,6 +40,8 @@ Usage: ha-theme <command>
   integration-preview <theme>  Print the safe Hyprland appearance overlay
   integration-bundle-preview <theme>
                                Print coordinated sidecar diffs without writes
+  integration-bundle-stage <theme>
+                               Stage the coordinated bundle in the test sandbox
   integration-adapter-preview <theme>
                                Print exact reversible-adapter diffs
   integration-adapter-apply <theme> --confirm-live
@@ -84,6 +89,8 @@ def dispatch(cmd: str, rest: list[str]) -> int:
         return cmd_integration_preview(rest)
     if cmd == "integration-bundle-preview":
         return cmd_integration_bundle_preview(rest)
+    if cmd == "integration-bundle-stage":
+        return cmd_integration_bundle_stage(rest)
     if cmd == "integration-adapter-preview":
         return cmd_integration_adapter_preview(rest)
     if cmd == "integration-adapter-apply":
@@ -169,6 +176,24 @@ def cmd_integration_bundle_preview(rest: list[str]) -> int:
         return 2
     pkg = ThemeCatalog().get(rest[0])
     print(render_visible_bundle_preview(pkg), end="")
+    return 0
+
+
+def cmd_integration_bundle_stage(rest: list[str]) -> int:
+    if not rest:
+        print("Usage: ha-theme integration-bundle-stage <theme>", file=sys.stderr)
+        return 2
+    pkg = ThemeCatalog().get(rest[0])
+    try:
+        backup = stage_visible_bundle(pkg)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if backup is None:
+        print("Visible bundle already matches the requested theme; nothing staged.")
+    else:
+        print(f"Staged visible bundle: {backup}")
+        print("Activation plan recorded; no desktop commands executed.")
     return 0
 
 

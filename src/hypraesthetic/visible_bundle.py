@@ -2,16 +2,48 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import stat
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from difflib import unified_diff
 from pathlib import Path
+from uuid import uuid4
 
-from hypraesthetic.hypr_integration import render_adapter_preview
+from hypraesthetic.hypr_integration import (
+    _atomic_write,
+    _entry_with_adapter,
+    _inside_root,
+    _sandbox_root,
+    render_adapter_preview,
+    render_appearance_overlay,
+)
 from hypraesthetic.theme import ThemePackage
 
 
 _KITTY_MARKER = "# HyprAesthetic colors (reversible sidecar)"
 _KITTY_INCLUDE = "include hypraesthetic-colors.conf"
+_BUNDLE_RELATIVE_TARGETS = (
+    Path("hypr/hyprland.lua"),
+    Path("hypr/hypraesthetic-appearance.lua"),
+    Path("waybar/hypraesthetic-style.css"),
+    Path("waybar/hypraesthetic-colors.css"),
+    Path("wofi/hypraesthetic-style.css"),
+    Path("kitty/kitty.conf"),
+    Path("kitty/hypraesthetic-colors.conf"),
+    Path("swaync/hypraesthetic-style.css"),
+)
+
+
+@dataclass(frozen=True)
+class ActivationStep:
+    component: str
+    action: str
+    command: tuple[str, ...]
+    executes: bool
+    reason: str
 
 
 def _config_home(value: Path | None) -> Path:
@@ -19,6 +51,73 @@ def _config_home(value: Path | None) -> Path:
         return Path(value)
     configured = os.environ.get("XDG_CONFIG_HOME")
     return Path(configured) if configured else Path.home() / ".config"
+
+
+def bundle_activation_plan(
+    *,
+    config_home: Path | None = None,
+) -> tuple[ActivationStep, ...]:
+    """Describe future activation boundaries without executing any command."""
+
+    config = _config_home(config_home)
+    return (
+        ActivationStep(
+            component="hyprland",
+            action="reload",
+            command=("hyprctl", "reload", "config-only"),
+            executes=False,
+            reason="parse and review the Lua sidecar before a separate compositor reload",
+        ),
+        ActivationStep(
+            component="waybar",
+            action="restart",
+            command=(
+                "waybar",
+                "-c",
+                str(config / "waybar" / "config"),
+                "-s",
+                str(config / "waybar" / "hypraesthetic-style.css"),
+            ),
+            executes=False,
+            reason="reuse the existing module config with the generated wrapper stylesheet",
+        ),
+        ActivationStep(
+            component="wofi",
+            action="next-launch",
+            command=(
+                "wofi",
+                "--style",
+                str(config / "wofi" / "hypraesthetic-style.css"),
+            ),
+            executes=False,
+            reason="preserve launcher scripts until their style argument is separately reviewed",
+        ),
+        ActivationStep(
+            component="kitty",
+            action="manual-reload-or-new-window",
+            command=(),
+            executes=False,
+            reason="remote control is not assumed; new windows read the namespaced include",
+        ),
+        ActivationStep(
+            component="swaync",
+            action="restart",
+            command=(
+                "swaync",
+                "--style",
+                str(config / "swaync" / "hypraesthetic-style.css"),
+            ),
+            executes=False,
+            reason="a stylesheet location change requires a separately controlled restart",
+        ),
+        ActivationStep(
+            component="wallpaper",
+            action="external",
+            command=(),
+            executes=False,
+            reason="the existing Wallpaper Engine and Hyprpaper setup remains untouched",
+        ),
+    )
 
 
 def _diff(old: str, new: str, *, path: Path) -> str:
@@ -219,6 +318,14 @@ def render_visible_bundle_preview(
         raise FileNotFoundError(kitty_entry)
     kitty_old = kitty_entry.read_text(encoding="utf-8")
 
+    activation_lines = []
+    for step in bundle_activation_plan(config_home=config):
+        detail = " ".join(step.command)
+        if not detail:
+            detail = "external" if step.action == "external" else "manual"
+        activation_lines.append(
+            f"  PLAN {step.component} [{step.action}]: {detail}"
+        )
     header = "\n".join(
         [
             "VISIBLE BUNDLE PREVIEW - no files written",
@@ -228,6 +335,8 @@ def render_visible_bundle_preview(
             f"SwayNC: launch with --style {swaync_style}",
             "Wallpaper: external; unchanged",
             "Hyprland: appearance-only reversible sidecar",
+            "ACTIVATION PLAN - commands listed, none executed",
+            *activation_lines,
             "",
         ]
     )
@@ -241,3 +350,181 @@ def render_visible_bundle_preview(
         _sidecar_diff(swaync_style, _swaync_style(pkg)),
     ]
     return header + "".join(part for part in parts if part)
+
+
+def _bundle_payloads(
+    pkg: ThemePackage,
+    *,
+    config: Path,
+) -> list[tuple[Path, bytes, int]]:
+    paths = {relative: config / relative for relative in _BUNDLE_RELATIVE_TARGETS}
+    hypr_entry = paths[Path("hypr/hyprland.lua")]
+    kitty_entry = paths[Path("kitty/kitty.conf")]
+    for required in (hypr_entry, kitty_entry):
+        if not required.is_file():
+            raise FileNotFoundError(required)
+    hypr_text = hypr_entry.read_text(encoding="utf-8")
+    kitty_text = kitty_entry.read_text(encoding="utf-8")
+    rendered = {
+        Path("hypr/hyprland.lua"): _entry_with_adapter(hypr_text),
+        Path("hypr/hypraesthetic-appearance.lua"): render_appearance_overlay(pkg),
+        Path("waybar/hypraesthetic-style.css"): _waybar_wrapper(),
+        Path("waybar/hypraesthetic-colors.css"): _waybar_colors(pkg),
+        Path("wofi/hypraesthetic-style.css"): _wofi_style(pkg),
+        Path("kitty/kitty.conf"): _kitty_entry_with_bundle(kitty_text),
+        Path("kitty/hypraesthetic-colors.conf"): _kitty_colors(pkg),
+        Path("swaync/hypraesthetic-style.css"): _swaync_style(pkg),
+    }
+    payloads = []
+    for relative in _BUNDLE_RELATIVE_TARGETS:
+        target = paths[relative]
+        mode = stat.S_IMODE(target.stat().st_mode) if target.is_file() else 0o644
+        payloads.append((target, rendered[relative].encode("utf-8"), mode))
+    return payloads
+
+
+def _bundle_backup_record(
+    target: Path,
+    *,
+    backup: Path,
+    backup_name: str,
+    root: Path,
+) -> dict:
+    existed = target.is_file()
+    data = target.read_bytes() if existed else b""
+    mode = stat.S_IMODE(target.stat().st_mode) if existed else None
+    if existed:
+        (backup / backup_name).write_bytes(data)
+    return {
+        "target": str(target.relative_to(root)),
+        "backup": backup_name if existed else None,
+        "existed": existed,
+        "sha256": hashlib.sha256(data).hexdigest() if existed else None,
+        "mode": mode,
+    }
+
+
+def _stage_visible_bundle(
+    pkg: ThemePackage,
+    *,
+    root: Path,
+    config: Path,
+    state: Path,
+) -> Path | None:
+    config = _inside_root(config, root)
+    state = _inside_root(state, root)
+    payloads = [
+        (_inside_root(target, root), data, mode)
+        for target, data, mode in _bundle_payloads(pkg, config=config)
+    ]
+    if all(
+        target.is_file() and target.read_bytes() == data
+        for target, data, _mode in payloads
+    ):
+        return None
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = _inside_root(
+        state / "hypraesthetic" / "bundle-backups" / f"{stamp}-{uuid4().hex[:8]}",
+        root,
+    )
+    backup.mkdir(parents=True)
+    records = [
+        _bundle_backup_record(
+            target,
+            backup=backup,
+            backup_name=f"{index:02d}-{target.name}",
+            root=root,
+        )
+        for index, (target, _data, _mode) in enumerate(payloads)
+    ]
+    manifest = {
+        "version": 1,
+        "kind": "visible-bundle",
+        "theme": pkg.name,
+        "config": str(config.relative_to(root)),
+        "files": records,
+        "activation": [
+            asdict(step) for step in bundle_activation_plan(config_home=config)
+        ],
+    }
+    (backup / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        for target, data, mode in payloads:
+            _atomic_write(target, data, mode=mode)
+    except Exception:
+        _restore_visible_bundle(backup, root=root)
+        raise
+    return backup
+
+
+def stage_visible_bundle(pkg: ThemePackage) -> Path | None:
+    """Stage the complete bundle inside the enforced desktop-test sandbox."""
+
+    root = _sandbox_root()
+    config_value = os.environ.get("XDG_CONFIG_HOME")
+    state_value = os.environ.get("XDG_STATE_HOME")
+    if not config_value or not state_value:
+        raise RuntimeError("sandbox XDG config and state directories are required")
+    return _stage_visible_bundle(
+        pkg,
+        root=root,
+        config=Path(config_value),
+        state=Path(state_value),
+    )
+
+
+def _restore_visible_bundle(backup: Path, *, root: Path) -> None:
+    backup = _inside_root(backup, root)
+    manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("version") != 1 or manifest.get("kind") != "visible-bundle":
+        raise ValueError("unsupported visible-bundle backup")
+    config_value = manifest.get("config")
+    records = manifest.get("files")
+    if not isinstance(config_value, str) or not isinstance(records, list):
+        raise ValueError("invalid visible-bundle backup manifest")
+    config = _inside_root(root / config_value, root)
+    allowed_targets = {
+        str((config / relative).relative_to(root))
+        for relative in _BUNDLE_RELATIVE_TARGETS
+    }
+    record_targets = {
+        record.get("target") for record in records if isinstance(record, dict)
+    }
+    if len(records) != len(allowed_targets) or record_targets != allowed_targets:
+        raise ValueError("visible-bundle backup contains unexpected targets")
+
+    operations = []
+    for record in records:
+        target = _inside_root(root / record["target"], root)
+        if record.get("existed"):
+            backup_name = record.get("backup")
+            if not isinstance(backup_name, str):
+                raise ValueError("visible-bundle backup record is missing its file")
+            source = _inside_root(backup / backup_name, root)
+            if source.parent != backup.resolve():
+                raise ValueError("visible-bundle backup file escapes its directory")
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != record.get("sha256"):
+                raise ValueError(f"visible-bundle backup checksum mismatch: {source}")
+            mode = record.get("mode")
+            if not isinstance(mode, int):
+                raise ValueError("visible-bundle backup record has an invalid mode")
+            operations.append(("write", target, data, mode))
+        else:
+            operations.append(("delete", target, b"", 0))
+
+    for action, target, data, mode in operations:
+        if action == "write":
+            _atomic_write(target, data, mode=mode)
+        else:
+            target.unlink(missing_ok=True)
+
+
+def restore_visible_bundle(backup: Path) -> None:
+    """Restore all staged bundle files from a sandbox-managed backup."""
+
+    _restore_visible_bundle(backup, root=_sandbox_root())
