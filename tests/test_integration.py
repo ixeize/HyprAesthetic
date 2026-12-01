@@ -128,6 +128,12 @@ class IntegrationModeTests(unittest.TestCase):
             [
                 self.home / ".config" / "hypr" / "hyprland.lua",
                 self.home / ".config" / "hypr" / "hypraesthetic-appearance.lua",
+                self.home / ".config" / "waybar" / "hypraesthetic-style.css",
+                self.home / ".config" / "waybar" / "hypraesthetic-colors.css",
+                self.home / ".config" / "wofi" / "hypraesthetic-style.css",
+                self.home / ".config" / "kitty" / "kitty.conf",
+                self.home / ".config" / "kitty" / "hypraesthetic-colors.conf",
+                self.home / ".config" / "swaync" / "hypraesthetic-style.css",
             ],
         )
         self.assertEqual(plan.restarts, [])

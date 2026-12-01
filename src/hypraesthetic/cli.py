@@ -20,6 +20,7 @@ from hypraesthetic.hypr_integration import (
     stage_appearance_overlay,
 )
 from hypraesthetic.install_theme import ThemeInstaller
+from hypraesthetic.visible_bundle import render_visible_bundle_preview
 
 from hypraesthetic.paths import current_theme_file, repo_root
 from hypraesthetic.prefs import Prefs
@@ -34,6 +35,8 @@ Usage: ha-theme <command>
   list                         List installed themes
   current                      Show the active theme
   integration-preview <theme>  Print the safe Hyprland appearance overlay
+  integration-bundle-preview <theme>
+                               Print coordinated sidecar diffs without writes
   integration-adapter-preview <theme>
                                Print exact reversible-adapter diffs
   integration-adapter-apply <theme> --confirm-live
@@ -79,6 +82,8 @@ def dispatch(cmd: str, rest: list[str]) -> int:
         return cmd_current()
     if cmd == "integration-preview":
         return cmd_integration_preview(rest)
+    if cmd == "integration-bundle-preview":
+        return cmd_integration_bundle_preview(rest)
     if cmd == "integration-adapter-preview":
         return cmd_integration_adapter_preview(rest)
     if cmd == "integration-adapter-apply":
@@ -155,6 +160,15 @@ def cmd_integration_preview(rest: list[str]) -> int:
         return 2
     pkg = ThemeCatalog().get(rest[0])
     print(render_appearance_overlay(pkg), end="")
+    return 0
+
+
+def cmd_integration_bundle_preview(rest: list[str]) -> int:
+    if not rest:
+        print("Usage: ha-theme integration-bundle-preview <theme>", file=sys.stderr)
+        return 2
+    pkg = ThemeCatalog().get(rest[0])
+    print(render_visible_bundle_preview(pkg), end="")
     return 0
 
 

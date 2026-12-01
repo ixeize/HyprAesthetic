@@ -47,6 +47,24 @@ Run project checks only through:
 
 The check runner automatically enters `scripts/test-sandbox.sh`, which replaces `HOME` and all XDG state directories, removes live desktop session variables, and intercepts process-control, compositor, package-manager, bar, notification, and wallpaper commands. GTK tests use Xvfb when available or a sandboxed Broadway display otherwise.
 
+## Visible bundle preview
+
+The Hyprland-only overlay is intentionally subtle. To preview the coordinated look that makes a theme visually recognizable, use:
+
+```bash
+./ha-theme integration-bundle-preview sky
+```
+
+This command prints exact unified diffs and performs no writes or process restarts. The preview covers:
+
+- Hyprland's existing reversible appearance sidecar
+- Waybar wrapper and palette sidecars, while preserving the current config, modules, scripts, and `style.css`
+- A Wofi wrapper stylesheet, while preserving the current launcher and clipboard scripts
+- A Kitty palette sidecar plus one removable include line, while preserving `current-theme.conf`
+- A SwayNotificationCenter stylesheet sidecar, while preserving notification behavior
+
+Wallpaper Engine/Hyprpaper, Zen Browser, Fish, GTK, KDE/Qt, keybindings, window rules, startup commands, and monitor configuration remain external and unchanged. Waybar, Wofi, and SwayNC would require separately reviewed activation commands in a later milestone; previewing does not launch, stop, reload, or restart them.
+
 ## Hyprland appearance overlay
 
 Preview the generated Lua without writing a file:

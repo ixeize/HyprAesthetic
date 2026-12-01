@@ -141,6 +141,55 @@ def integration_plan(
                 ),
             ]
         )
+    bundle_targets = [
+        (
+            "waybar",
+            "waybar",
+            ".config/waybar/hypraesthetic-style.css",
+            "review-only wrapper stylesheet; existing style remains unchanged",
+        ),
+        (
+            "waybar",
+            "waybar",
+            ".config/waybar/hypraesthetic-colors.css",
+            "review-only palette override; existing modules remain unchanged",
+        ),
+        (
+            "rofi",
+            "wofi",
+            ".config/wofi/hypraesthetic-style.css",
+            "review-only Wofi stylesheet; existing launcher scripts remain unchanged",
+        ),
+        (
+            "kitty",
+            "kitty",
+            ".config/kitty/kitty.conf",
+            "append a guarded namespaced color include after review",
+        ),
+        (
+            "kitty",
+            "kitty",
+            ".config/kitty/hypraesthetic-colors.conf",
+            "review-only terminal palette sidecar",
+        ),
+        (
+            "dunst",
+            "swaync",
+            ".config/swaync/hypraesthetic-style.css",
+            "review-only SwayNC stylesheet; existing notification behavior remains unchanged",
+        ),
+    ]
+    for selected_component, planned_component, relative, reason in bundle_targets:
+        if selected_component not in components:
+            continue
+        entries.append(
+            PlanItem(
+                component=planned_component,
+                action="propose",
+                target=root / relative,
+                reason=reason,
+            )
+        )
     return ApplyPlan(
         theme=theme,
         mode="integration",

@@ -100,6 +100,39 @@ class CliTests(unittest.TestCase):
         self.assertEqual(entry_after, original)
         self.assertEqual(files, [entry])
 
+    def test_visible_bundle_preview_prints_coordinated_diffs_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config"
+            originals = {
+                config / "hypr" / "hyprland.lua": b'require("hyprland-gui")\n',
+                config / "waybar" / "style.css": b"window#waybar { color: #fff; }\n",
+                config / "wofi" / "style.css": b"window { background: #111; }\n",
+                config / "kitty" / "kitty.conf": b"include current-theme.conf\n",
+            }
+            for path, data in originals.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            with patch.dict(
+                os.environ,
+                {"HOME": tmp, "XDG_CONFIG_HOME": str(config)},
+                clear=False,
+            ):
+                code, out, err = self._run3(["integration-bundle-preview", "sky"])
+                files_after = {
+                    path: path.read_bytes()
+                    for path in config.rglob("*")
+                    if path.is_file()
+                }
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("VISIBLE BUNDLE PREVIEW - no files written", out)
+        self.assertIn("hypraesthetic-colors.css", out)
+        self.assertIn("hypraesthetic-colors.conf", out)
+        self.assertIn("hypraesthetic-style.css", out)
+        self.assertEqual(files_after, originals)
+
     def test_adapter_apply_requires_explicit_live_confirmation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
