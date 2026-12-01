@@ -21,6 +21,7 @@ _ADAPTER_LOAD_RE = re.compile(
     r'''(?:require\s*\(\s*["']hypraesthetic-appearance["']\s*\)'''
     r'''|pcall\s*\(\s*require\s*,\s*["']hypraesthetic-appearance["']\s*\))'''
 )
+_BACKUP_ID_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
 
 
 def _rgba(value: str) -> str:
@@ -139,10 +140,10 @@ def _sandbox_root() -> Path:
     return root
 
 
-def _inside_sandbox(path: Path, root: Path) -> Path:
+def _inside_root(path: Path, root: Path) -> Path:
     resolved = path.resolve()
     if not resolved.is_relative_to(root):
-        raise RuntimeError(f"adapter path is outside the test sandbox: {resolved}")
+        raise RuntimeError(f"adapter path is outside the approved root: {resolved}")
     return resolved
 
 
@@ -172,18 +173,17 @@ def _backup_record(target: Path, backup: Path, name: str, root: Path) -> dict:
     }
 
 
-def stage_reversible_adapter(pkg: ThemePackage) -> Path | None:
-    """Back up and stage both adapter files inside the enforced sandbox."""
-
-    root = _sandbox_root()
-    config_value = os.environ.get("XDG_CONFIG_HOME")
-    state_value = os.environ.get("XDG_STATE_HOME")
-    if not config_value or not state_value:
-        raise RuntimeError("sandbox XDG config and state directories are required")
-    config = _inside_sandbox(Path(config_value), root)
-    state = _inside_sandbox(Path(state_value), root)
-    entry = _inside_sandbox(hypr_entry_path(config_home=config), root)
-    overlay = _inside_sandbox(appearance_overlay_path(config_home=config), root)
+def _apply_reversible_adapter(
+    pkg: ThemePackage,
+    *,
+    root: Path,
+    config: Path,
+    state: Path,
+) -> Path | None:
+    config = _inside_root(config, root)
+    state = _inside_root(state, root)
+    entry = _inside_root(hypr_entry_path(config_home=config), root)
+    overlay = _inside_root(appearance_overlay_path(config_home=config), root)
     if not entry.is_file():
         raise FileNotFoundError(entry)
 
@@ -195,7 +195,7 @@ def stage_reversible_adapter(pkg: ThemePackage) -> Path | None:
     if entry_new == entry_old and overlay_old == overlay_new:
         return None
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup = _inside_sandbox(
+    backup = _inside_root(
         state / "hypraesthetic" / "adapter-backups" / f"{stamp}-{uuid4().hex[:8]}",
         root,
     )
@@ -204,7 +204,12 @@ def stage_reversible_adapter(pkg: ThemePackage) -> Path | None:
         _backup_record(entry, backup, "hyprland.lua", root),
         _backup_record(overlay, backup, "hypraesthetic-appearance.lua", root),
     ]
-    manifest = {"version": 1, "theme": pkg.name, "files": records}
+    manifest = {
+        "version": 1,
+        "theme": pkg.name,
+        "config": str(config.relative_to(root)),
+        "files": records,
+    }
     (backup / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -213,35 +218,118 @@ def stage_reversible_adapter(pkg: ThemePackage) -> Path | None:
         _atomic_write(overlay, overlay_new)
         _atomic_write(entry, entry_new, mode=entry_mode)
     except Exception:
-        restore_reversible_adapter(backup)
+        _restore_adapter(backup, root=root)
         raise
     return backup
+
+
+def stage_reversible_adapter(pkg: ThemePackage) -> Path | None:
+    """Back up and stage both adapter files inside the enforced sandbox."""
+
+    root = _sandbox_root()
+    config_value = os.environ.get("XDG_CONFIG_HOME")
+    state_value = os.environ.get("XDG_STATE_HOME")
+    if not config_value or not state_value:
+        raise RuntimeError("sandbox XDG config and state directories are required")
+    return _apply_reversible_adapter(
+        pkg,
+        root=root,
+        config=Path(config_value),
+        state=Path(state_value),
+    )
+
+
+def apply_live_adapter(pkg: ThemePackage, *, confirmed: bool = False) -> Path | None:
+    """Back up and write adapter files under the current home; never reload."""
+
+    if not confirmed:
+        raise RuntimeError("live adapter apply requires explicit confirmation")
+    root = Path.home().resolve()
+    if root == Path("/"):
+        raise RuntimeError("refusing an unsafe home directory")
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or root / ".config")
+    state = Path(os.environ.get("XDG_STATE_HOME") or root / ".local" / "state")
+    return _apply_reversible_adapter(
+        pkg,
+        root=root,
+        config=config,
+        state=state,
+    )
+
+
+def restore_live_adapter(backup_id: str, *, confirmed: bool = False) -> Path:
+    """Restore one managed live backup by ID; never reload the compositor."""
+
+    if not confirmed:
+        raise RuntimeError("live adapter rollback requires explicit confirmation")
+    if not _BACKUP_ID_RE.fullmatch(backup_id):
+        raise ValueError(f"invalid adapter backup ID: {backup_id}")
+    root = Path.home().resolve()
+    if root == Path("/"):
+        raise RuntimeError("refusing an unsafe home directory")
+    state = _inside_root(
+        Path(os.environ.get("XDG_STATE_HOME") or root / ".local" / "state"),
+        root,
+    )
+    backup = _inside_root(
+        state / "hypraesthetic" / "adapter-backups" / backup_id,
+        root,
+    )
+    if not (backup / "manifest.json").is_file():
+        raise ValueError(f"adapter backup not found: {backup_id}")
+    _restore_adapter(backup, root=root)
+    return backup
+
+
+def _restore_adapter(backup: Path, *, root: Path) -> None:
+    backup = _inside_root(backup, root)
+    manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("version") != 1:
+        raise ValueError("unsupported adapter backup version")
+    config_value = manifest.get("config")
+    records = manifest.get("files")
+    if not isinstance(config_value, str) or not isinstance(records, list):
+        raise ValueError("invalid adapter backup manifest")
+    config = _inside_root(root / config_value, root)
+    allowed_targets = {
+        str(hypr_entry_path(config_home=config).relative_to(root)),
+        str(appearance_overlay_path(config_home=config).relative_to(root)),
+    }
+    record_targets = {
+        record.get("target") for record in records if isinstance(record, dict)
+    }
+    if len(records) != 2 or record_targets != allowed_targets:
+        raise ValueError("adapter backup contains unexpected targets")
+    operations = []
+    for record in records:
+        target = _inside_root(root / record["target"], root)
+        if record.get("existed"):
+            source = _inside_root(backup / record["backup"], root)
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != record.get("sha256"):
+                raise ValueError(f"adapter backup checksum mismatch: {source}")
+            operations.append(
+                ("write", target, data, int(record.get("mode") or 0o644))
+            )
+        else:
+            operations.append(("delete", target, b"", 0))
+    for action, target, data, mode in operations:
+        if action == "write":
+            _atomic_write(target, data, mode=mode)
+        else:
+            target.unlink(missing_ok=True)
 
 
 def restore_reversible_adapter(backup: Path) -> None:
     """Restore adapter targets byte-for-byte from a sandbox backup."""
 
-    root = _sandbox_root()
-    backup = _inside_sandbox(backup, root)
-    manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("version") != 1:
-        raise ValueError("unsupported adapter backup version")
-    for record in manifest.get("files", []):
-        target = _inside_sandbox(root / record["target"], root)
-        if record.get("existed"):
-            source = _inside_sandbox(backup / record["backup"], root)
-            data = source.read_bytes()
-            if hashlib.sha256(data).hexdigest() != record.get("sha256"):
-                raise ValueError(f"adapter backup checksum mismatch: {source}")
-            _atomic_write(target, data, mode=int(record.get("mode") or 0o644))
-        else:
-            target.unlink(missing_ok=True)
+    _restore_adapter(backup, root=_sandbox_root())
 
 
 def stage_appearance_overlay(pkg: ThemePackage) -> Path:
     """Write the overlay only inside the enforced project test sandbox."""
 
     root = _sandbox_root()
-    path = _inside_sandbox(appearance_overlay_path(), root)
+    path = _inside_root(appearance_overlay_path(), root)
     _atomic_write(path, render_appearance_overlay(pkg).encode("utf-8"))
     return path

@@ -72,7 +72,18 @@ The output is a unified diff for:
 1. Appending a guarded `pcall(require, "hypraesthetic-appearance")` loader to the existing `hyprland.lua`.
 2. Creating or updating the namespaced appearance module.
 
-The adapter transaction is currently sandbox-only. Before sandbox writes it records byte-exact originals, SHA-256 checksums, file modes, and whether each target existed under `$XDG_STATE_HOME/hypraesthetic/adapter-backups/`. Writes are atomic, repeated identical staging is a no-op, and restore recreates original files or removes files that did not previously exist. There is no live apply or reload command yet.
+The adapter transaction records byte-exact originals, SHA-256 checksums, file modes, and whether each target existed under `$XDG_STATE_HOME/hypraesthetic/adapter-backups/`. Writes are atomic, repeated identical application is a no-op, and restore recreates original files or removes files that did not previously exist.
+
+## Explicit live commands
+
+These commands are deliberately separate from normal `switch` behavior and refuse to write without the exact `--confirm-live` flag:
+
+```bash
+./ha-theme integration-adapter-apply sky --confirm-live
+./ha-theme integration-adapter-rollback <backup-id> --confirm-live
+```
+
+Apply prints the managed backup ID needed for rollback. Rollback accepts only IDs generated under the managed adapter-backup directory; path traversal and arbitrary paths are rejected. Neither command invokes `hyprctl`, reloads Hyprland, or restarts desktop processes. Review with `integration-adapter-preview` before applying, and treat compositor reload/testing as a separate controlled step.
 
 ## Legacy managed mode
 

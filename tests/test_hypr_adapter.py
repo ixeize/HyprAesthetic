@@ -138,6 +138,68 @@ class HyprAdapterTests(unittest.TestCase):
             self.assertEqual(overlay.read_bytes(), overlay_after_first)
             self.assertEqual(backups_after, backups_before)
 
+    def test_restore_rejects_manifest_target_outside_hypr_adapter_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            state = root / "state"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            entry.write_text('require("hyprland-gui")\n', encoding="utf-8")
+            protected = root / "protected.txt"
+            protected.write_bytes(b"do-not-change")
+            with patch.dict(
+                os.environ,
+                {
+                    "HYPRAESTHETIC_SANDBOXED": "1",
+                    "HYPRAESTHETIC_SANDBOX_ROOT": str(root),
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(state),
+                },
+                clear=False,
+            ):
+                backup = hypr_integration.stage_reversible_adapter(self.sky)
+                manifest_path = backup / "manifest.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest["files"][0]["target"] = "protected.txt"
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    hypr_integration.restore_reversible_adapter(backup)
+
+            self.assertEqual(protected.read_bytes(), b"do-not-change")
+
+    def test_restore_checksum_failure_leaves_all_staged_targets_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            state = root / "state"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            overlay = hypr / "hypraesthetic-appearance.lua"
+            entry.write_text('require("hyprland-gui")\n', encoding="utf-8")
+            overlay.write_text("-- original overlay\n", encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {
+                    "HYPRAESTHETIC_SANDBOXED": "1",
+                    "HYPRAESTHETIC_SANDBOX_ROOT": str(root),
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(state),
+                },
+                clear=False,
+            ):
+                backup = hypr_integration.stage_reversible_adapter(self.sky)
+                staged_entry = entry.read_bytes()
+                staged_overlay = overlay.read_bytes()
+                (backup / "hypraesthetic-appearance.lua").write_bytes(b"corrupt")
+                with self.assertRaises(ValueError):
+                    hypr_integration.restore_reversible_adapter(backup)
+
+            self.assertEqual(entry.read_bytes(), staged_entry)
+            self.assertEqual(overlay.read_bytes(), staged_overlay)
+
 
 if __name__ == "__main__":
     unittest.main()

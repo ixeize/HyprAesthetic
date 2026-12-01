@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -98,6 +99,154 @@ class CliTests(unittest.TestCase):
         self.assertIn("+        gaps_in = 12,", out)
         self.assertEqual(entry_after, original)
         self.assertEqual(files, [entry])
+
+    def test_adapter_apply_requires_explicit_live_confirmation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            original = b'require("hyprland-gui")\n'
+            entry.write_bytes(original)
+            with patch.dict(
+                os.environ,
+                {
+                    "HOME": tmp,
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                },
+                clear=False,
+            ):
+                code, out, err = self._run3(["integration-adapter-apply", "sky"])
+                entry_after = entry.read_bytes()
+                files = [path for path in home.rglob("*") if path.is_file()]
+
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("--confirm-live", err)
+        self.assertEqual(entry_after, original)
+        self.assertEqual(files, [entry])
+
+    def test_confirmed_adapter_apply_writes_backup_and_does_not_reload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config"
+            state = home / ".local" / "state"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            entry.write_text('require("hyprland-gui")\n', encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {
+                    "HOME": tmp,
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(state),
+                },
+                clear=False,
+            ):
+                code, out, err = self._run3(
+                    ["integration-adapter-apply", "sky", "--confirm-live"]
+                )
+                entry_after = entry.read_text(encoding="utf-8")
+                overlay_after = (hypr / "hypraesthetic-appearance.lua").read_text(
+                    encoding="utf-8"
+                )
+                manifests = list(state.rglob("manifest.json"))
+                manifest = (
+                    json.loads(manifests[0].read_text(encoding="utf-8"))
+                    if manifests
+                    else {}
+                )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Backup ID:", out)
+        self.assertIn("No compositor reload performed.", out)
+        self.assertIn('pcall(require, "hypraesthetic-appearance")', entry_after)
+        self.assertIn("gaps_in = 12", overlay_after)
+        self.assertEqual(len(manifests), 1)
+        self.assertEqual(manifest.get("theme"), "sky")
+
+    def test_adapter_rollback_requires_explicit_live_confirmation(self) -> None:
+        code, out, err = self._run3(["integration-adapter-rollback", "backup-id"])
+
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn(
+            "integration-adapter-rollback <backup-id> --confirm-live",
+            err,
+        )
+
+    def test_confirmed_adapter_rollback_restores_exact_original_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config"
+            state = home / ".local" / "state"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            overlay = hypr / "hypraesthetic-appearance.lua"
+            original_entry = b'hl.config({ general = { border_size = 3 } })'
+            original_overlay = b"-- existing user overlay\n"
+            entry.write_bytes(original_entry)
+            overlay.write_bytes(original_overlay)
+            with patch.dict(
+                os.environ,
+                {
+                    "HOME": tmp,
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(state),
+                },
+                clear=False,
+            ):
+                apply_code, apply_out, apply_err = self._run3(
+                    ["integration-adapter-apply", "sky", "--confirm-live"]
+                )
+                backup_id = apply_out.split("Backup ID: ", 1)[1].splitlines()[0]
+                code, out, err = self._run3(
+                    ["integration-adapter-rollback", backup_id, "--confirm-live"]
+                )
+                entry_after = entry.read_bytes()
+                overlay_after = overlay.read_bytes()
+
+        self.assertEqual(apply_code, 0)
+        self.assertEqual(apply_err, "")
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn(f"Restored backup: {backup_id}", out)
+        self.assertIn("No compositor reload performed.", out)
+        self.assertEqual(entry_after, original_entry)
+        self.assertEqual(overlay_after, original_overlay)
+
+    def test_adapter_rollback_rejects_backup_id_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            original = b'require("hyprland-gui")\n'
+            entry.write_bytes(original)
+            with patch.dict(
+                os.environ,
+                {
+                    "HOME": tmp,
+                    "XDG_CONFIG_HOME": str(config),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                },
+                clear=False,
+            ):
+                code, out, err = self._run3(
+                    ["integration-adapter-rollback", "../outside", "--confirm-live"]
+                )
+                entry_after = entry.read_bytes()
+
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("invalid adapter backup ID", err)
+        self.assertEqual(entry_after, original)
 
     def test_validate_official_themes(self) -> None:
         code, out = self._run(["validate"])
