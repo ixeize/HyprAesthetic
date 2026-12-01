@@ -12,7 +12,11 @@ from hypraesthetic.apply import ApplyEngine
 from hypraesthetic.catalog import ThemeCatalog
 from hypraesthetic.doctor import Doctor
 from hypraesthetic.export_theme import export_theme
-from hypraesthetic.hypr_integration import render_appearance_overlay, stage_appearance_overlay
+from hypraesthetic.hypr_integration import (
+    render_adapter_preview,
+    render_appearance_overlay,
+    stage_appearance_overlay,
+)
 from hypraesthetic.install_theme import ThemeInstaller
 
 from hypraesthetic.paths import current_theme_file, repo_root
@@ -28,6 +32,8 @@ Usage: ha-theme <command>
   list                         List installed themes
   current                      Show the active theme
   integration-preview <theme>  Print the safe Hyprland appearance overlay
+  integration-adapter-preview <theme>
+                               Print exact reversible-adapter diffs
   integration-stage <theme>    Stage it inside scripts/test-sandbox.sh only
   switch <theme> [--dry-run] [--restart] [--integration|--managed]
   switch-<component> <theme> [--dry-run] [--restart]
@@ -67,6 +73,8 @@ def dispatch(cmd: str, rest: list[str]) -> int:
         return cmd_current()
     if cmd == "integration-preview":
         return cmd_integration_preview(rest)
+    if cmd == "integration-adapter-preview":
+        return cmd_integration_adapter_preview(rest)
     if cmd == "integration-stage":
         return cmd_integration_stage(rest)
     if cmd == "switch":
@@ -137,6 +145,15 @@ def cmd_integration_preview(rest: list[str]) -> int:
         return 2
     pkg = ThemeCatalog().get(rest[0])
     print(render_appearance_overlay(pkg), end="")
+    return 0
+
+
+def cmd_integration_adapter_preview(rest: list[str]) -> int:
+    if not rest:
+        print("Usage: ha-theme integration-adapter-preview <theme>", file=sys.stderr)
+        return 2
+    pkg = ThemeCatalog().get(rest[0])
+    print(render_adapter_preview(pkg), end="")
     return 0
 
 

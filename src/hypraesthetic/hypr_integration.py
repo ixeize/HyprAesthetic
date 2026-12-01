@@ -2,10 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
+import stat
+from difflib import unified_diff
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from hypraesthetic.theme import ThemePackage
+
+
+_ADAPTER_MARKER = "-- HyprAesthetic appearance overlay (reversible)"
+_ADAPTER_REQUIRE = 'pcall(require, "hypraesthetic-appearance")'
+_ADAPTER_LOAD_RE = re.compile(
+    r'''(?:require\s*\(\s*["']hypraesthetic-appearance["']\s*\)'''
+    r'''|pcall\s*\(\s*require\s*,\s*["']hypraesthetic-appearance["']\s*\))'''
+)
 
 
 def _rgba(value: str) -> str:
@@ -58,18 +73,175 @@ def appearance_overlay_path(*, config_home: Path | None = None) -> Path:
     return base / "hypr" / "hypraesthetic-appearance.lua"
 
 
+def hypr_entry_path(*, config_home: Path | None = None) -> Path:
+    return appearance_overlay_path(config_home=config_home).with_name("hyprland.lua")
+
+
+def _entry_with_adapter(text: str) -> str:
+    uncommented = "\n".join(line.split("--", 1)[0] for line in text.splitlines())
+    if _ADAPTER_LOAD_RE.search(uncommented):
+        return text
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text + _ADAPTER_MARKER + "\n" + _ADAPTER_REQUIRE + "\n"
+
+
+def _diff(old: str, new: str, *, source: str, target: str) -> str:
+    return "".join(
+        unified_diff(
+            old.splitlines(keepends=True),
+            new.splitlines(keepends=True),
+            fromfile=source,
+            tofile=target,
+        )
+    )
+
+
+def render_adapter_preview(
+    pkg: ThemePackage,
+    *,
+    config_home: Path | None = None,
+) -> str:
+    """Return exact proposed diffs without writing either Hyprland file."""
+
+    entry = hypr_entry_path(config_home=config_home)
+    if not entry.is_file():
+        raise FileNotFoundError(entry)
+    overlay = appearance_overlay_path(config_home=config_home)
+    entry_old = entry.read_text(encoding="utf-8")
+    overlay_old = overlay.read_text(encoding="utf-8") if overlay.is_file() else ""
+    parts = [
+        _diff(
+            entry_old,
+            _entry_with_adapter(entry_old),
+            source=str(entry),
+            target=f"{entry} (proposed)",
+        ),
+        _diff(
+            overlay_old,
+            render_appearance_overlay(pkg),
+            source=str(overlay) if overlay.is_file() else "/dev/null",
+            target=f"{overlay} (proposed)",
+        ),
+    ]
+    return "".join(part for part in parts if part)
+
+
+def _sandbox_root() -> Path:
+    if os.environ.get("HYPRAESTHETIC_SANDBOXED") != "1":
+        raise RuntimeError("adapter staging is allowed only inside scripts/test-sandbox.sh")
+    value = os.environ.get("HYPRAESTHETIC_SANDBOX_ROOT")
+    if not value:
+        raise RuntimeError("test sandbox root is not set")
+    root = Path(value).resolve()
+    if root == Path("/"):
+        raise RuntimeError("refusing an unsafe test sandbox root")
+    return root
+
+
+def _inside_sandbox(path: Path, root: Path) -> Path:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        raise RuntimeError(f"adapter path is outside the test sandbox: {resolved}")
+    return resolved
+
+
+def _atomic_write(path: Path, data: bytes, *, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        temporary.write_bytes(data)
+        temporary.chmod(mode)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _backup_record(target: Path, backup: Path, name: str, root: Path) -> dict:
+    existed = target.is_file()
+    data = target.read_bytes() if existed else b""
+    mode = stat.S_IMODE(target.stat().st_mode) if existed else None
+    if existed:
+        (backup / name).write_bytes(data)
+    return {
+        "target": str(target.relative_to(root)),
+        "backup": name if existed else None,
+        "existed": existed,
+        "sha256": hashlib.sha256(data).hexdigest() if existed else None,
+        "mode": mode,
+    }
+
+
+def stage_reversible_adapter(pkg: ThemePackage) -> Path | None:
+    """Back up and stage both adapter files inside the enforced sandbox."""
+
+    root = _sandbox_root()
+    config_value = os.environ.get("XDG_CONFIG_HOME")
+    state_value = os.environ.get("XDG_STATE_HOME")
+    if not config_value or not state_value:
+        raise RuntimeError("sandbox XDG config and state directories are required")
+    config = _inside_sandbox(Path(config_value), root)
+    state = _inside_sandbox(Path(state_value), root)
+    entry = _inside_sandbox(hypr_entry_path(config_home=config), root)
+    overlay = _inside_sandbox(appearance_overlay_path(config_home=config), root)
+    if not entry.is_file():
+        raise FileNotFoundError(entry)
+
+    entry_mode = stat.S_IMODE(entry.stat().st_mode)
+    entry_old = entry.read_bytes()
+    entry_new = _entry_with_adapter(entry_old.decode("utf-8")).encode("utf-8")
+    overlay_old = overlay.read_bytes() if overlay.is_file() else None
+    overlay_new = render_appearance_overlay(pkg).encode("utf-8")
+    if entry_new == entry_old and overlay_old == overlay_new:
+        return None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = _inside_sandbox(
+        state / "hypraesthetic" / "adapter-backups" / f"{stamp}-{uuid4().hex[:8]}",
+        root,
+    )
+    backup.mkdir(parents=True)
+    records = [
+        _backup_record(entry, backup, "hyprland.lua", root),
+        _backup_record(overlay, backup, "hypraesthetic-appearance.lua", root),
+    ]
+    manifest = {"version": 1, "theme": pkg.name, "files": records}
+    (backup / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        _atomic_write(overlay, overlay_new)
+        _atomic_write(entry, entry_new, mode=entry_mode)
+    except Exception:
+        restore_reversible_adapter(backup)
+        raise
+    return backup
+
+
+def restore_reversible_adapter(backup: Path) -> None:
+    """Restore adapter targets byte-for-byte from a sandbox backup."""
+
+    root = _sandbox_root()
+    backup = _inside_sandbox(backup, root)
+    manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("version") != 1:
+        raise ValueError("unsupported adapter backup version")
+    for record in manifest.get("files", []):
+        target = _inside_sandbox(root / record["target"], root)
+        if record.get("existed"):
+            source = _inside_sandbox(backup / record["backup"], root)
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != record.get("sha256"):
+                raise ValueError(f"adapter backup checksum mismatch: {source}")
+            _atomic_write(target, data, mode=int(record.get("mode") or 0o644))
+        else:
+            target.unlink(missing_ok=True)
+
+
 def stage_appearance_overlay(pkg: ThemePackage) -> Path:
     """Write the overlay only inside the enforced project test sandbox."""
 
-    if os.environ.get("HYPRAESTHETIC_SANDBOXED") != "1":
-        raise RuntimeError("appearance staging is allowed only inside scripts/test-sandbox.sh")
-    root_value = os.environ.get("HYPRAESTHETIC_SANDBOX_ROOT")
-    if not root_value:
-        raise RuntimeError("test sandbox root is not set")
-    root = Path(root_value).resolve()
-    path = appearance_overlay_path().resolve()
-    if not path.is_relative_to(root):
-        raise RuntimeError("appearance staging target is outside the test sandbox")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_appearance_overlay(pkg), encoding="utf-8")
+    root = _sandbox_root()
+    path = _inside_sandbox(appearance_overlay_path(), root)
+    _atomic_write(path, render_appearance_overlay(pkg).encode("utf-8"))
     return path

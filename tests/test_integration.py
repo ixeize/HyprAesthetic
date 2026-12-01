@@ -125,7 +125,10 @@ class IntegrationModeTests(unittest.TestCase):
         self.assertEqual(plan.writes, [])
         self.assertEqual(
             [item.target for item in plan.proposed],
-            [self.home / ".config" / "hypr" / "hypraesthetic-appearance.lua"],
+            [
+                self.home / ".config" / "hypr" / "hyprland.lua",
+                self.home / ".config" / "hypr" / "hypraesthetic-appearance.lua",
+            ],
         )
         self.assertEqual(plan.restarts, [])
         self.assertEqual(plan.external_apps, ["browser"])

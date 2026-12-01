@@ -59,6 +59,21 @@ The proposed module is `~/.config/hypr/hypraesthetic-appearance.lua`. It contain
 
 `integration-stage` exists for automated validation and refuses to write unless its target resolves inside `HYPRAESTHETIC_SANDBOX_ROOT`. Normal `switch` commands continue to report `WRITE none`; they do not install or load the module.
 
+## Reversible adapter preview
+
+Preview both proposed file changes without writing:
+
+```bash
+./ha-theme integration-adapter-preview sky
+```
+
+The output is a unified diff for:
+
+1. Appending a guarded `pcall(require, "hypraesthetic-appearance")` loader to the existing `hyprland.lua`.
+2. Creating or updating the namespaced appearance module.
+
+The adapter transaction is currently sandbox-only. Before sandbox writes it records byte-exact originals, SHA-256 checksums, file modes, and whether each target existed under `$XDG_STATE_HOME/hypraesthetic/adapter-backups/`. Writes are atomic, repeated identical staging is a no-op, and restore recreates original files or removes files that did not previously exist. There is no live apply or reload command yet.
+
 ## Legacy managed mode
 
 `--managed` exposes the original full-dotfile apply behavior for development and compatibility testing. It can replace Hyprland, Waybar, Kitty, GTK, Dunst, Rofi, and other configuration. Do not use it on an existing desktop without a reviewed plan and backup.

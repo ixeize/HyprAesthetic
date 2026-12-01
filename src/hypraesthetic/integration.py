@@ -125,13 +125,21 @@ def integration_plan(
                 )
             )
     if "hyprland" in components:
-        entries.append(
-            PlanItem(
-                component="hyprland",
-                action="propose",
-                target=root / ".config" / "hypr" / "hypraesthetic-appearance.lua",
-                reason="review-only appearance overlay; switch does not write it",
-            )
+        entries.extend(
+            [
+                PlanItem(
+                    component="hyprland",
+                    action="propose",
+                    target=root / ".config" / "hypr" / "hyprland.lua",
+                    reason="append a guarded appearance-module loader after review",
+                ),
+                PlanItem(
+                    component="hyprland",
+                    action="propose",
+                    target=root / ".config" / "hypr" / "hypraesthetic-appearance.lua",
+                    reason="review-only appearance overlay; switch does not write it",
+                ),
+            ]
         )
     return ApplyPlan(
         theme=theme,

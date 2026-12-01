@@ -65,6 +65,40 @@ class CliTests(unittest.TestCase):
         self.assertIn('active_border = "rgba(4f9cf9ff)"', out)
         self.assertEqual(files, [])
 
+    def test_adapter_preview_prints_exact_diff_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config"
+            hypr = config / "hypr"
+            hypr.mkdir(parents=True)
+            entry = hypr / "hyprland.lua"
+            original = b'require("hyprland-gui")\n'
+            entry.write_bytes(original)
+            old_home = os.environ.get("HOME")
+            old_config = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["HOME"] = tmp
+            os.environ["XDG_CONFIG_HOME"] = str(config)
+            try:
+                code, out, err = self._run3(["integration-adapter-preview", "sky"])
+                entry_after = entry.read_bytes()
+                files = [path for path in home.rglob("*") if path.is_file()]
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+                if old_config is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_config
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn('+pcall(require, "hypraesthetic-appearance")', out)
+        self.assertIn("+        gaps_in = 12,", out)
+        self.assertEqual(entry_after, original)
+        self.assertEqual(files, [entry])
+
     def test_validate_official_themes(self) -> None:
         code, out = self._run(["validate"])
         self.assertEqual(code, 0)
@@ -135,6 +169,10 @@ source = "https://github.com/example/from-refresh.git"
         self.assertIn(str(Path(tmp) / ".config" / "waybar"), out)
         self.assertIn(str(Path(tmp) / ".config" / "wofi"), out)
         self.assertIn("EXTERNAL browser", out)
+        self.assertIn(
+            f"PROPOSE hyprland: {Path(tmp) / '.config' / 'hypr' / 'hyprland.lua'}",
+            out,
+        )
         self.assertIn(
             f"PROPOSE hyprland: {Path(tmp) / '.config' / 'hypr' / 'hypraesthetic-appearance.lua'}",
             out,
